@@ -22,7 +22,7 @@ Apple 设备激活与身份验证的 RPC API 契约与 Go 客户端库，提供 
 | --- | --- | --- |
 | 会话生命周期 | `Initialize`、`SyncDevice`、`Finalize` | 初始化密码会话、合并后续设备状态、释放会话 |
 | DRM 激活 | `DRMActivationHandshake`、`DRMActivationProcessHandshake`、`DRMActivationSign`、`DRMActivationExportState` | DRM 握手、签名与激活记录处理 |
-| ADI | `ADIStartProvisioning`、`ADIEndProvisioning`、`ADIGenerateLoginCode` | Anisette/ADI provisioning 与登录码生成 |
+| ADI | `ADIStartProvisioning`、`ADIEndProvisioning`、`ADIGenerateLoginCode` | 开始配置、完成配置或复用 ADI 生成 MID/OTP、生成登录码 |
 | Absinthe / PSC | `AbsintheHello`、`AbsintheAddOption`、`AbsintheActivateSession`、`AbsintheSignData` | Absinthe 会话建立、配置与签名 |
 | NAC | `NACInit`、`NACGenerateValidation` | Qualify、Identity Validation与重认证共用的会话/校验计算 |
 | SAP | `SAPExchange`、`SAPSignPrime`、`SAPVerifyPrime`、`SAPSign`、`SAPVerify` | SAP 协议交换、签名与验证 |
@@ -127,6 +127,34 @@ func run() (err error) {
 `SyncDevice` 被设计成独立的可选接口，以保持现有 `Cryptor` 实现的源码兼容性。需要该能力的调用方必须做类型断言；旧版服务端没有该 RPC 时会返回 `Unimplemented`，不能静默跳过依赖同步状态的流程。
 
 设备数据在 `Initialize` 和 `SyncDevice` 中均以完整 binary plist 传输。`SyncDevice` 的具体字段合并策略由服务端实现决定。
+
+### ADI Start / End
+
+ADI使用原有Initialize与组合调用；不提供纯Go／模拟器切换选项，也不让调用方通过布尔值决定是否使用硬件。后端与依赖由执行端实现和配置负责，现有初始化流程保持。
+
+设备AES key及硬件归属仍须有明确来源，不能根据型号猜测任意手机的UID key。`iunios/os/provisioning`中的独立Go算法继续验证，不等于完整服务已脱离模拟器／硬件；其无cgo构建能力不外推为聚合程序能力。
+
+对外保持原有组合调用：
+
+```go
+cpim, session, err := cryptor.ADIStartProvisioning(ctx, dsid, spim)
+if err != nil {
+	return err
+}
+// 将 cpim 发给业务服务器，取得 rinfo、ptm、tk；然后继续同一 cryptor 会话。
+mid, otp, adi, err := cryptor.ADIEndProvisioning(ctx, session, dsid, rinfo, ptm, tk, nil)
+if err != nil {
+	return err
+}
+if err := saveADI(adi); err != nil {
+	return err
+}
+// mid/otp 仅交给后续认证，不写普通日志。
+```
+
+上面是业务集成片段，`saveADI`为调用方持久化函数。复用已有配置时使用`cryptor.ADIEndProvisioning(ctx, 0, dsid, rinfo, nil, nil, adi)`，不调用Start，也不再次交换PTM/TK。组合调用失败返回错误，不把部分输出当成功。`idevice.GenerateMD`保持原组合调用及已有ADI的有界会话重试。独立Go包内部才拆分End与OTP，不据此增加SDK模式。
+
+HTTP 保持 `POST /adi/start-provisioning`、`POST /adi/end-provisioning`；End 响应保持 MID=1、OTP=2、ADI=3。没有独立 OTP RPC 或 `/adi/request-otp` 路由。
 
 ## 服务端集成
 

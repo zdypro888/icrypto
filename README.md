@@ -37,6 +37,8 @@ Go版本以[go.mod](go.mod)为准。通过`InitGRPC`、`InitGRPCWithAPIKey`或`I
 
 NAC计算路由为`/nac/init`及`/nac/generate-validation`；旧Identity计算方法已经移除。客户端、代理及服务端必须使用相容契约，不能仅凭protobuf字段编号保留就假定旧方法名仍可用。
 
+ADI 对外契约保持不变：`ADIEndProvisioning` 同时返回 MID、OTP、ADI；`session=0` 使用已有 ADI 请求 OTP，不新增独立 OTP RPC。调用方不选择ADI的Go／模拟器实现或是否使用硬件；初始化与硬件依赖由执行端负责。`iunios/os/provisioning`保留独立Go实现继续验证，不能据局部已审范围提前宣称完整服务已替换。
+
 ## 修改与验证
 
 修改协议后运行`./scripts/generate-proto.sh`，同步更新protobuf、gRPC、gateway及Swagger；不要手改生成文件。工具版本保留在生成文件头。
